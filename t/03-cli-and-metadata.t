@@ -7,11 +7,19 @@ use JSON::XS qw(decode_json);
 use Test::More;
 
 my @cli = qw(
+  activate-workbook
   close-workbook
+  export-csv
+  find
   get-cell
+  import-csv
   init
+  list-sheets
+  list-workbooks
   new
   open
+  range-get
+  range-set
   save-as
   set-cell
   status
@@ -76,7 +84,7 @@ subtest 'version metadata exists' => sub {
     local $/;
     my $env = <$fh>;
     close $fh;
-    like( $env, qr/^VERSION=0\.03$/m, '.env stores version metadata' );
+    like( $env, qr/^VERSION=0\.04$/m, '.env stores version metadata' );
 };
 
 done_testing;

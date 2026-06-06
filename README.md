@@ -33,8 +33,16 @@ This skill adds:
 - `dashboard excel.status`
 - `dashboard excel.open`
 - `dashboard excel.new`
+- `dashboard excel.list-workbooks`
+- `dashboard excel.activate-workbook`
+- `dashboard excel.list-sheets`
 - `dashboard excel.set-cell`
 - `dashboard excel.get-cell`
+- `dashboard excel.range-get`
+- `dashboard excel.range-set`
+- `dashboard excel.find`
+- `dashboard excel.export-csv`
+- `dashboard excel.import-csv`
 - `dashboard excel.save-as`
 - `dashboard excel.close-workbook`
 
@@ -114,6 +122,24 @@ Create a workbook:
 dashboard excel.new
 ```
 
+List open workbooks:
+
+```bash
+dashboard excel.list-workbooks
+```
+
+Activate one workbook:
+
+```bash
+dashboard excel.activate-workbook Budget.xlsx
+```
+
+List sheets in the active workbook:
+
+```bash
+dashboard excel.list-sheets
+```
+
 Write cells:
 
 ```bash
@@ -124,6 +150,36 @@ Read cells:
 
 ```bash
 dashboard excel.get-cell A1 A2
+```
+
+Read a rectangular range:
+
+```bash
+dashboard excel.range-get --sheet Sheet2 A1:C5
+```
+
+Write a rectangular range from local CSV:
+
+```bash
+dashboard excel.range-set --sheet Sheet2 --input ./data.csv A1:C5
+```
+
+Find text inside a worksheet:
+
+```bash
+dashboard excel.find --sheet Sheet2 Revenue
+```
+
+Export a range to a Windows CSV path:
+
+```bash
+dashboard excel.export-csv --sheet Sheet2 --range A1:C5 'C:\Users\operator\Documents\report.csv'
+```
+
+Import a local CSV file starting at one cell:
+
+```bash
+dashboard excel.import-csv --sheet Sheet2 --start-cell B2 ./report.csv
 ```
 
 Save the active workbook:
@@ -165,15 +221,31 @@ Normal case, read back values from that worksheet:
 dashboard excel.get-cell --sheet Sheet2 A1 A2
 ```
 
+Normal case, target a specific workbook and read a range:
+
+```bash
+dashboard excel.range-get --workbook Budget.xlsx --sheet Summary A1:D8
+```
+
+Normal case, import local CSV data into a workbook:
+
+```bash
+dashboard excel.import-csv --workbook Budget.xlsx --sheet Data --start-cell A1 ./quarterly.csv
+```
+
 ## Edge Cases
 
 - if the skill is not configured yet, the command returns a JSON reminder
   summary instead of failing with an unstructured stack trace, and `-o json`
   returns the fuller payload
+- if a command targets a workbook or sheet that does not exist, the Windows
+  bridge returns a structured workbook or sheet lookup error
 - if `dashboard excel.set-cell` is called without assignments, it exits with a
   usage error
 - if `dashboard excel.get-cell` is called without any addresses, it exits with
   a usage error
+- if `dashboard excel.range-set` is given CSV data that does not match the
+  target range dimensions, the Windows bridge returns a range mismatch error
 - if `dashboard excel.save-as` is called with zero or multiple paths, it exits
   with a usage error
 - if there is no active workbook, the Windows-side task returns a structured

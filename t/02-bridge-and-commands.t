@@ -75,6 +75,7 @@ subtest 'command wrappers validate argv and build interactive payloads' => sub {
             my ( $got_config, $payload ) = @_;
             is( $got_config, $config, 'config passed to set-cell' );
             is( $payload->{action}, 'set-cell', 'set-cell action name' );
+            is( $payload->{workbook}, 'Book1', 'workbook forwarded' );
             is( $payload->{sheet}, 'Sheet2', 'sheet forwarded' );
             is_deeply(
                 $payload->{cells},
@@ -86,7 +87,7 @@ subtest 'command wrappers validate argv and build interactive payloads' => sub {
             );
             return { ok => 1 };
         };
-        my $result = Excel::CLI::_set_cell( $config, [ '--sheet', 'Sheet2', 'A1=Hello', 'A2', 'World' ] );
+        my $result = Excel::CLI::_set_cell( $config, [ '--workbook', 'Book1', '--sheet', 'Sheet2', 'A1=Hello', 'A2', 'World' ] );
         is( $result->{ok}, 1, 'set-cell returns interactive result' );
     }
 
@@ -102,11 +103,12 @@ subtest 'command wrappers validate argv and build interactive payloads' => sub {
             my ( $got_config, $payload ) = @_;
             is( $got_config, $config, 'config passed to get-cell' );
             is( $payload->{action}, 'get-cell', 'get-cell action name' );
+            is( $payload->{workbook}, 'Book1', 'get-cell workbook forwarded' );
             is( $payload->{sheet}, 'Sheet1', 'sheet forwarded' );
             is_deeply( $payload->{addresses}, [ 'A1', 'B2' ], 'addresses forwarded' );
             return { ok => 1 };
         };
-        my $result = Excel::CLI::_get_cell( $config, [ '--sheet', 'Sheet1', 'A1', 'B2' ] );
+        my $result = Excel::CLI::_get_cell( $config, [ '--workbook', 'Book1', '--sheet', 'Sheet1', 'A1', 'B2' ] );
         is( $result->{ok}, 1, 'get-cell returns interactive result' );
     }
 
@@ -121,11 +123,11 @@ subtest 'command wrappers validate argv and build interactive payloads' => sub {
         local *Excel::CLI::_interactive_excel_action = sub {
             my ( $got_config, $payload ) = @_;
             is( $got_config, $config, 'config passed to save-as' );
-            is_deeply( $payload, { action => 'save-as', path => 'C:\\Temp\\book.xlsx' },
+            is_deeply( $payload, { action => 'save-as', path => 'C:\\Temp\\book.xlsx', workbook => 'Book1' },
                 'save-as payload forwarded' );
             return { ok => 1 };
         };
-        my $result = Excel::CLI::_save_as( $config, ['C:\\Temp\\book.xlsx'] );
+        my $result = Excel::CLI::_save_as( $config, [ '--workbook', 'Book1', 'C:\\Temp\\book.xlsx' ] );
         is( $result->{ok}, 1, 'save-as returns interactive result' );
     }
 
@@ -146,10 +148,10 @@ subtest 'command wrappers validate argv and build interactive payloads' => sub {
         local *Excel::CLI::_interactive_excel_action = sub {
             my ( $got_config, $payload ) = @_;
             is( $got_config, $config, 'config passed to close-workbook' );
-            is_deeply( $payload, { action => 'close-workbook' }, 'close-workbook payload forwarded' );
+            is_deeply( $payload, { action => 'close-workbook', workbook => 'Book1' }, 'close-workbook payload forwarded' );
             return { ok => 1 };
         };
-        my $result = Excel::CLI::_close_workbook( $config, [] );
+        my $result = Excel::CLI::_close_workbook( $config, ['--workbook', 'Book1'] );
         is( $result->{ok}, 1, 'close-workbook returns interactive result' );
     }
 
@@ -157,6 +159,184 @@ subtest 'command wrappers validate argv and build interactive payloads' => sub {
         my $ok = eval { Excel::CLI::_close_workbook( $config, ['extra'] ); 1 };
         ok( !$ok, 'close-workbook usage dies with args' );
         like( $@, qr/Usage: dashboard excel\.close-workbook/, 'close-workbook usage message' );
+    }
+
+    {
+        no warnings 'redefine';
+        local *Excel::CLI::_interactive_excel_action = sub {
+            my ( $got_config, $payload ) = @_;
+            is( $payload->{action}, 'list-workbooks', 'list-workbooks action name' );
+            is_deeply( $payload, { action => 'list-workbooks' }, 'list-workbooks payload forwarded' );
+            return { ok => 1 };
+        };
+        my $result = Excel::CLI::_list_workbooks( $config, [] );
+        is( $result->{ok}, 1, 'list-workbooks returns interactive result' );
+    }
+
+    {
+        no warnings 'redefine';
+        local *Excel::CLI::_interactive_excel_action = sub {
+            my ( $got_config, $payload ) = @_;
+            is_deeply( $payload, { action => 'activate-workbook', workbook => 'Book1' },
+                'activate-workbook payload forwarded' );
+            return { ok => 1 };
+        };
+        my $result = Excel::CLI::_activate_workbook( $config, ['Book1'] );
+        is( $result->{ok}, 1, 'activate-workbook returns interactive result' );
+    }
+
+    {
+        my $ok = eval { Excel::CLI::_activate_workbook( $config, [] ); 1 };
+        ok( !$ok, 'activate-workbook usage dies without workbook name' );
+        like( $@, qr/Usage: dashboard excel\.activate-workbook/, 'activate-workbook usage message' );
+    }
+
+    {
+        no warnings 'redefine';
+        local *Excel::CLI::_interactive_excel_action = sub {
+            my ( $got_config, $payload ) = @_;
+            is_deeply( $payload, { action => 'list-sheets', workbook => 'Book1' },
+                'list-sheets payload forwarded' );
+            return { ok => 1 };
+        };
+        my $result = Excel::CLI::_list_sheets( $config, [ '--workbook', 'Book1' ] );
+        is( $result->{ok}, 1, 'list-sheets returns interactive result' );
+    }
+
+    {
+        no warnings 'redefine';
+        local *Excel::CLI::_interactive_excel_action = sub {
+            my ( $got_config, $payload ) = @_;
+            is_deeply(
+                $payload,
+                {
+                    action   => 'range-get',
+                    workbook => 'Book1',
+                    sheet    => 'Sheet1',
+                    range    => 'A1:C2',
+                },
+                'range-get payload forwarded'
+            );
+            return { ok => 1 };
+        };
+        my $result = Excel::CLI::_range_get( $config, [ '--workbook', 'Book1', '--sheet', 'Sheet1', 'A1:C2' ] );
+        is( $result->{ok}, 1, 'range-get returns interactive result' );
+    }
+
+    {
+        my $ok = eval { Excel::CLI::_range_get( $config, [] ); 1 };
+        ok( !$ok, 'range-get usage dies without range' );
+        like( $@, qr/Usage: dashboard excel\.range-get/, 'range-get usage message' );
+    }
+
+    {
+        my $temp = tempdir( CLEANUP => 1 );
+        my $csv  = "$temp/data.csv";
+        open my $fh, '>', $csv or die $!;
+        print {$fh} "A,B\nC,D\n";
+        close $fh;
+        no warnings 'redefine';
+        local *Excel::CLI::_interactive_excel_action = sub {
+            my ( $got_config, $payload ) = @_;
+            is( $payload->{action}, 'range-set', 'range-set action name' );
+            is( $payload->{range}, 'A1:B2', 'range-set range forwarded' );
+            is_deeply( $payload->{rows}, [ [ 'A', 'B' ], [ 'C', 'D' ] ], 'range-set csv rows parsed' );
+            return { ok => 1 };
+        };
+        my $result = Excel::CLI::_range_set( $config, [ '--input', $csv, 'A1:B2' ] );
+        is( $result->{ok}, 1, 'range-set returns interactive result from csv' );
+    }
+
+    {
+        no warnings 'redefine';
+        local *Excel::CLI::_interactive_excel_action = sub {
+            my ( $got_config, $payload ) = @_;
+            is_deeply( $payload->{rows}, [ [ '1', '2' ], [ '3', '4' ] ], 'range-set inline rows parsed' );
+            return { ok => 1 };
+        };
+        my $result = Excel::CLI::_range_set( $config, [ '--values', '1,2;3,4', 'A1:B2' ] );
+        is( $result->{ok}, 1, 'range-set returns interactive result from inline values' );
+    }
+
+    {
+        my $ok = eval { Excel::CLI::_range_set( $config, ['A1:B2'] ); 1 };
+        ok( !$ok, 'range-set usage dies without input values' );
+        like( $@, qr/Usage: dashboard excel\.range-set/, 'range-set usage message' );
+    }
+
+    {
+        no warnings 'redefine';
+        local *Excel::CLI::_interactive_excel_action = sub {
+            my ( $got_config, $payload ) = @_;
+            is_deeply(
+                $payload,
+                {
+                    action   => 'find',
+                    workbook => 'Book1',
+                    sheet    => 'Sheet1',
+                    query    => 'Budget',
+                },
+                'find payload forwarded'
+            );
+            return { ok => 1 };
+        };
+        my $result = Excel::CLI::_find_text( $config, [ '--workbook', 'Book1', '--sheet', 'Sheet1', 'Budget' ] );
+        is( $result->{ok}, 1, 'find returns interactive result' );
+    }
+
+    {
+        my $ok = eval { Excel::CLI::_find_text( $config, [] ); 1 };
+        ok( !$ok, 'find usage dies without query' );
+        like( $@, qr/Usage: dashboard excel\.find/, 'find usage message' );
+    }
+
+    {
+        no warnings 'redefine';
+        local *Excel::CLI::_interactive_excel_action = sub {
+            my ( $got_config, $payload ) = @_;
+            is_deeply(
+                $payload,
+                {
+                    action      => 'export-csv',
+                    workbook    => 'Book1',
+                    sheet       => 'Sheet1',
+                    range       => 'A1:B4',
+                    export_path => 'C:\\Temp\\book.csv',
+                },
+                'export-csv payload forwarded'
+            );
+            return { ok => 1 };
+        };
+        my $result = Excel::CLI::_export_csv(
+            $config,
+            [ '--workbook', 'Book1', '--sheet', 'Sheet1', '--range', 'A1:B4', 'C:\\Temp\\book.csv' ]
+        );
+        is( $result->{ok}, 1, 'export-csv returns interactive result' );
+    }
+
+    {
+        my $ok = eval { Excel::CLI::_export_csv( $config, [] ); 1 };
+        ok( !$ok, 'export-csv usage dies without windows path' );
+        like( $@, qr/Usage: dashboard excel\.export-csv/, 'export-csv usage message' );
+    }
+
+    {
+        my $temp = tempdir( CLEANUP => 1 );
+        my $csv  = "$temp/import.csv";
+        open my $fh, '>', $csv or die $!;
+        print {$fh} "North,10\nSouth,20\n";
+        close $fh;
+        no warnings 'redefine';
+        local *Excel::CLI::_interactive_excel_action = sub {
+            my ( $got_config, $payload ) = @_;
+            is( $payload->{action}, 'import-csv', 'import-csv action name' );
+            is( $payload->{start_cell}, 'B2', 'import-csv start cell forwarded' );
+            is( $payload->{local_file}, $csv, 'import-csv local file forwarded' );
+            is_deeply( $payload->{rows}, [ [ 'North', '10' ], [ 'South', '20' ] ], 'import-csv rows parsed' );
+            return { ok => 1 };
+        };
+        my $result = Excel::CLI::_import_csv( $config, [ '--start-cell', 'B2', $csv ] );
+        is( $result->{ok}, 1, 'import-csv returns interactive result' );
     }
 };
 
@@ -174,6 +354,8 @@ subtest 'interactive task helpers build scripts and decode task results' => sub 
     like( $inner, qr/\[Convert\]::FromBase64String\('eyJvayI6dHJ1ZX0='\)/,
         'inner script includes payload' );
     like( $inner, qr/Unsupported action:/, 'inner script includes action failure path' );
+    like( $inner, qr/function Resolve-Workbook/, 'inner script includes workbook resolver' );
+    like( $inner, qr/function Write-CsvRows/, 'inner script includes csv writer' );
 
     my $outer = Excel::CLI::_interactive_outer_script(
         inner     => $inner,

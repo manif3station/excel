@@ -77,6 +77,24 @@ Create a new workbook:
 dashboard excel.new
 ```
 
+List the currently open workbooks:
+
+```bash
+dashboard excel.list-workbooks
+```
+
+Activate a workbook by name:
+
+```bash
+dashboard excel.activate-workbook Budget.xlsx
+```
+
+List sheets in the active workbook:
+
+```bash
+dashboard excel.list-sheets
+```
+
 Write two cells in the active sheet:
 
 ```bash
@@ -87,6 +105,36 @@ Read them back:
 
 ```bash
 dashboard excel.get-cell A1 A2
+```
+
+Read a rectangular range:
+
+```bash
+dashboard excel.range-get --sheet Sheet2 A1:C5
+```
+
+Write a rectangular range from local CSV:
+
+```bash
+dashboard excel.range-set --sheet Sheet2 --input ./data.csv A1:C5
+```
+
+Find text inside the current worksheet:
+
+```bash
+dashboard excel.find --sheet Sheet2 Revenue
+```
+
+Export a range to a Windows CSV path:
+
+```bash
+dashboard excel.export-csv --sheet Sheet2 --range A1:C5 'C:\Users\operator\Documents\report.csv'
+```
+
+Import local CSV data into a worksheet:
+
+```bash
+dashboard excel.import-csv --sheet Sheet2 --start-cell B2 ./report.csv
 ```
 
 Save the active workbook as legacy `.xls`:
@@ -105,8 +153,12 @@ dashboard excel.close-workbook
 
 - if the config is missing, commands return a JSON reminder instead of an
   unstructured error
+- if a workbook or sheet target does not exist, the command returns the
+  structured bridge error instead of silently falling back to the wrong target
 - if `dashboard excel.get-cell` is called without addresses, the skill exits
   with a usage error
+- if `dashboard excel.range-set` is given CSV or inline data that does not
+  match the target range dimensions, the bridge reports the mismatch
 - if `dashboard excel.save-as` is called without exactly one Windows path, the
   skill exits with a usage error
 - if there is no active workbook, `get-cell`, `save-as`, and

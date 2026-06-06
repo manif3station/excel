@@ -1,5 +1,9 @@
 Revision history for excel
 
+0.04 2026-06-06
+  - add workbook, worksheet, range, find, and csv workflow commands
+  - add explicit workbook targeting across the interactive command surface
+
 0.03 2026-06-06
   - add summary-first CLI output with full JSON behind -o json
   - document the new output contract and verify it in Docker

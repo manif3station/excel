@@ -10,8 +10,9 @@ use FindBin qw($Bin);
 use Getopt::Long qw(GetOptionsFromArray);
 use JSON::XS qw(decode_json encode_json);
 use MIME::Base64 qw(encode_base64);
+use Text::CSV_PP;
 
-our $VERSION = '0.03';
+our $VERSION = '0.04';
 
 # main(%args)
 # Dispatches one Excel skill action from the dotted dashboard command.
@@ -52,6 +53,30 @@ sub main {
         }
         elsif ( $action eq 'close-workbook' ) {
             $result = _close_workbook( $config, $argv );
+        }
+        elsif ( $action eq 'list-workbooks' ) {
+            $result = _list_workbooks( $config, $argv );
+        }
+        elsif ( $action eq 'activate-workbook' ) {
+            $result = _activate_workbook( $config, $argv );
+        }
+        elsif ( $action eq 'list-sheets' ) {
+            $result = _list_sheets( $config, $argv );
+        }
+        elsif ( $action eq 'range-get' ) {
+            $result = _range_get( $config, $argv );
+        }
+        elsif ( $action eq 'range-set' ) {
+            $result = _range_set( $config, $argv );
+        }
+        elsif ( $action eq 'find' ) {
+            $result = _find_text( $config, $argv );
+        }
+        elsif ( $action eq 'export-csv' ) {
+            $result = _export_csv( $config, $argv );
+        }
+        elsif ( $action eq 'import-csv' ) {
+            $result = _import_csv( $config, $argv );
         }
         else {
             die "Unknown excel action: $action\n";
@@ -237,6 +262,132 @@ sub _summarize_result {
                 [ 'Closed Workbook',   _value_or_na( $result->{closed_workbook} ) ],
                 [ 'Remaining Workbooks', _value_or_na( $result->{workbook_count} ) ],
                 [ 'Excel Visible',     _bool_text( $result->{excel_visible} ) ],
+            ]
+        );
+    }
+
+    if ( $action eq 'list-workbooks' ) {
+        my $text = _render_named_table(
+            'Excel Workbooks',
+            [
+                [ 'Workbook Count',   scalar @{ $result->{workbooks} || [] } ],
+                [ 'Active Workbook',  _value_or_na( $result->{active_workbook} ) ],
+                [ 'Active Sheet',     _value_or_na( $result->{active_sheet} ) ],
+            ]
+        );
+        if ( @{ $result->{workbooks} || [] } ) {
+            $text .= "\n";
+            $text .= _render_grid(
+                [ 'Workbook', 'Path', 'Active Sheet' ],
+                [
+                    map {
+                        [
+                            _value_or_na( $_->{name} ),
+                            _value_or_na( $_->{path} ),
+                            _value_or_na( $_->{active_sheet} ),
+                        ]
+                    } @{ $result->{workbooks} }
+                ]
+            );
+        }
+        return $text;
+    }
+
+    if ( $action eq 'activate-workbook' ) {
+        return _render_named_table(
+            'Excel Activate Workbook',
+            [
+                [ 'Workbook',     _value_or_na( $result->{active_workbook} ) ],
+                [ 'Active Sheet', _value_or_na( $result->{active_sheet} ) ],
+            ]
+        );
+    }
+
+    if ( $action eq 'list-sheets' ) {
+        my $text = _render_named_table(
+            'Excel Sheets',
+            [
+                [ 'Workbook',    _value_or_na( $result->{workbook} ) ],
+                [ 'Sheet Count', scalar @{ $result->{sheets} || [] } ],
+                [ 'Active Sheet', _value_or_na( $result->{active_sheet} ) ],
+            ]
+        );
+        if ( @{ $result->{sheets} || [] } ) {
+            $text .= "\n";
+            $text .= _render_grid(
+                [ 'Index', 'Sheet' ],
+                [
+                    map { [ _value_or_na( $_->{index} ), _value_or_na( $_->{name} ) ] }
+                      @{ $result->{sheets} }
+                ]
+            );
+        }
+        return $text;
+    }
+
+    if ( $action eq 'range-get' || $action eq 'range-set' || $action eq 'import-csv' ) {
+        my $title =
+            $action eq 'range-get'  ? 'Excel Range Read'
+          : $action eq 'range-set'  ? 'Excel Range Written'
+          :                           'Excel CSV Imported';
+        my $text = _render_named_table(
+            $title,
+            [
+                [ 'Workbook', _value_or_na( $result->{active_workbook} || $result->{workbook} ) ],
+                [ 'Sheet',    _value_or_na( $result->{active_sheet} || $result->{sheet} ) ],
+                [ 'Range',    _value_or_na( $result->{range} ) ],
+                [ 'Rows',     _value_or_na( $result->{row_count} ) ],
+                [ 'Columns',  _value_or_na( $result->{column_count} ) ],
+            ]
+        );
+        if ( @{ $result->{rows} || [] } ) {
+            $text .= "\n";
+            $text .= _render_grid(
+                [ 'Row', 'Values' ],
+                [
+                    map {
+                        [
+                            $_->{index},
+                            join( ' | ', map { defined $_ ? $_ : q{} } @{ $_->{values} || [] } ),
+                        ]
+                    } @{ $result->{rows} }
+                ]
+            );
+        }
+        return $text;
+    }
+
+    if ( $action eq 'find' ) {
+        my $text = _render_named_table(
+            'Excel Find',
+            [
+                [ 'Workbook', _value_or_na( $result->{workbook} ) ],
+                [ 'Sheet',    _value_or_na( $result->{sheet} ) ],
+                [ 'Query',    _value_or_na( $result->{query} ) ],
+                [ 'Matches',  scalar @{ $result->{matches} || [] } ],
+            ]
+        );
+        if ( @{ $result->{matches} || [] } ) {
+            $text .= "\n";
+            $text .= _render_grid(
+                [ 'Cell', 'Value' ],
+                [
+                    map { [ _value_or_na( $_->{address} ), _value_or_na( $_->{value} ) ] }
+                      @{ $result->{matches} }
+                ]
+            );
+        }
+        return $text;
+    }
+
+    if ( $action eq 'export-csv' ) {
+        return _render_named_table(
+            'Excel CSV Export',
+            [
+                [ 'Workbook',    _value_or_na( $result->{workbook} ) ],
+                [ 'Sheet',       _value_or_na( $result->{sheet} ) ],
+                [ 'Range',       _value_or_na( $result->{range} ) ],
+                [ 'Export Path', _value_or_na( $result->{export_path} ) ],
             ]
         );
     }
@@ -458,17 +609,16 @@ POWERSHELL
 sub _set_cell {
     my ( $config, $argv ) = @_;
     my @argv = @{$argv};
-    my $sheet;
-    GetOptionsFromArray( \@argv, 'sheet=s' => \$sheet );
+    my $target = _parse_targeting_options( \@argv );
     my @cells = _parse_assignments(@argv);
-    die "Usage: dashboard excel.set-cell [--sheet NAME] A1=Hello A2=World\n" if !@cells;
+    die "Usage: dashboard excel.set-cell [--workbook NAME] [--sheet NAME] A1=Hello A2=World\n" if !@cells;
 
     return _interactive_excel_action(
         $config,
         {
             action => 'set-cell',
-            sheet  => $sheet,
             cells  => \@cells,
+            %{$target},
         },
     );
 }
@@ -480,16 +630,15 @@ sub _set_cell {
 sub _get_cell {
     my ( $config, $argv ) = @_;
     my @argv = @{$argv};
-    my $sheet;
-    GetOptionsFromArray( \@argv, 'sheet=s' => \$sheet );
-    die "Usage: dashboard excel.get-cell [--sheet NAME] A1 A2\n" if !@argv;
+    my $target = _parse_targeting_options( \@argv );
+    die "Usage: dashboard excel.get-cell [--workbook NAME] [--sheet NAME] A1 A2\n" if !@argv;
 
     return _interactive_excel_action(
         $config,
         {
             action    => 'get-cell',
-            sheet     => $sheet,
             addresses => \@argv,
+            %{$target},
         },
     );
 }
@@ -501,13 +650,15 @@ sub _get_cell {
 sub _save_as {
     my ( $config, $argv ) = @_;
     my @argv = @{$argv};
-    die "Usage: dashboard excel.save-as C:\\Users\\name\\Documents\\file.xls\n" if @argv != 1;
+    my $target = _parse_targeting_options( \@argv );
+    die "Usage: dashboard excel.save-as [--workbook NAME] C:\\Users\\name\\Documents\\file.xls\n" if @argv != 1;
 
     return _interactive_excel_action(
         $config,
         {
             action => 'save-as',
             path   => $argv[0],
+            %{$target},
         },
     );
 }
@@ -519,14 +670,236 @@ sub _save_as {
 sub _close_workbook {
     my ( $config, $argv ) = @_;
     my @argv = @{$argv};
-    die "Usage: dashboard excel.close-workbook\n" if @argv;
+    my $target = _parse_targeting_options( \@argv );
+    die "Usage: dashboard excel.close-workbook [--workbook NAME]\n" if @argv;
 
     return _interactive_excel_action(
         $config,
         {
             action => 'close-workbook',
+            %{$target},
         },
     );
+}
+
+# _list_workbooks($config, $argv)
+# Lists the currently open workbooks in the visible Excel session.
+# Input: config hash reference and argv array reference.
+# Output: result hash reference containing workbook metadata.
+sub _list_workbooks {
+    my ( $config, $argv ) = @_;
+    my @argv = @{$argv};
+    die "Usage: dashboard excel.list-workbooks\n" if @argv;
+    return _interactive_excel_action( $config, { action => 'list-workbooks' } );
+}
+
+# _activate_workbook($config, $argv)
+# Activates one workbook by name.
+# Input: config hash reference and argv array reference.
+# Output: result hash reference containing the activated workbook details.
+sub _activate_workbook {
+    my ( $config, $argv ) = @_;
+    my @argv = @{$argv};
+    die "Usage: dashboard excel.activate-workbook WORKBOOK\n" if @argv != 1;
+    return _interactive_excel_action(
+        $config,
+        {
+            action   => 'activate-workbook',
+            workbook => $argv[0],
+        },
+    );
+}
+
+# _list_sheets($config, $argv)
+# Lists sheets in one workbook or the active workbook.
+# Input: config hash reference and argv array reference.
+# Output: result hash reference containing sheet metadata.
+sub _list_sheets {
+    my ( $config, $argv ) = @_;
+    my @argv = @{$argv};
+    my $target = _parse_targeting_options( \@argv );
+    die "Usage: dashboard excel.list-sheets [--workbook NAME]\n" if @argv;
+    return _interactive_excel_action(
+        $config,
+        {
+            action => 'list-sheets',
+            %{$target},
+        },
+    );
+}
+
+# _range_get($config, $argv)
+# Reads a rectangular range from one worksheet.
+# Input: config hash reference and argv array reference.
+# Output: result hash reference containing rows, columns, and cell values.
+sub _range_get {
+    my ( $config, $argv ) = @_;
+    my @argv = @{$argv};
+    my $target = _parse_targeting_options( \@argv );
+    die "Usage: dashboard excel.range-get [--workbook NAME] [--sheet NAME] RANGE\n" if @argv != 1;
+    return _interactive_excel_action(
+        $config,
+        {
+            action => 'range-get',
+            range  => $argv[0],
+            %{$target},
+        },
+    );
+}
+
+# _range_set($config, $argv)
+# Writes a rectangular range from inline values or a local CSV file.
+# Input: config hash reference and argv array reference.
+# Output: result hash reference containing the written range summary.
+sub _range_set {
+    my ( $config, $argv ) = @_;
+    my @argv = @{$argv};
+    my $target = _parse_targeting_options( \@argv );
+    my $csv_file = q{};
+    my $values   = q{};
+    GetOptionsFromArray(
+        \@argv,
+        'input|i=s' => \$csv_file,
+        'values=s'  => \$values,
+    );
+    die "Usage: dashboard excel.range-set [--workbook NAME] [--sheet NAME] [--input FILE | --values SPEC] RANGE\n"
+      if @argv != 1 || ( !$csv_file && !$values ) || ( $csv_file && $values );
+
+    my $rows = $csv_file ? _read_local_csv_rows($csv_file) : _parse_inline_rows($values);
+    return _interactive_excel_action(
+        $config,
+        {
+            action => 'range-set',
+            range  => $argv[0],
+            rows   => $rows,
+            %{$target},
+        },
+    );
+}
+
+# _find_text($config, $argv)
+# Finds one text value within a workbook or worksheet.
+# Input: config hash reference and argv array reference.
+# Output: result hash reference containing matching cells.
+sub _find_text {
+    my ( $config, $argv ) = @_;
+    my @argv = @{$argv};
+    my $target = _parse_targeting_options( \@argv );
+    die "Usage: dashboard excel.find [--workbook NAME] [--sheet NAME] TEXT\n" if @argv != 1;
+    return _interactive_excel_action(
+        $config,
+        {
+            action => 'find',
+            query  => $argv[0],
+            %{$target},
+        },
+    );
+}
+
+# _export_csv($config, $argv)
+# Exports a range to a Windows CSV path.
+# Input: config hash reference and argv array reference.
+# Output: result hash reference containing the exported file details.
+sub _export_csv {
+    my ( $config, $argv ) = @_;
+    my @argv = @{$argv};
+    my $target = _parse_targeting_options( \@argv );
+    my $range = q{};
+    GetOptionsFromArray( \@argv, 'range=s' => \$range );
+    die "Usage: dashboard excel.export-csv [--workbook NAME] [--sheet NAME] [--range A1:C3] WINDOWS_PATH\n"
+      if @argv != 1;
+    return _interactive_excel_action(
+        $config,
+        {
+            action      => 'export-csv',
+            export_path => $argv[0],
+            range       => $range,
+            %{$target},
+        },
+    );
+}
+
+# _import_csv($config, $argv)
+# Imports a local CSV file into a workbook starting at one cell.
+# Input: config hash reference and argv array reference.
+# Output: result hash reference containing the import summary.
+sub _import_csv {
+    my ( $config, $argv ) = @_;
+    my @argv = @{$argv};
+    my $target = _parse_targeting_options( \@argv );
+    my $start_cell = 'A1';
+    GetOptionsFromArray( \@argv, 'start-cell=s' => \$start_cell );
+    die "Usage: dashboard excel.import-csv [--workbook NAME] [--sheet NAME] [--start-cell A1] LOCAL_CSV\n"
+      if @argv != 1;
+    my $rows = _read_local_csv_rows( $argv[0] );
+    return _interactive_excel_action(
+        $config,
+        {
+            action     => 'import-csv',
+            local_file => $argv[0],
+            rows       => $rows,
+            start_cell => $start_cell,
+            %{$target},
+        },
+    );
+}
+
+# _parse_targeting_options($argv)
+# Extracts common workbook and worksheet target options.
+# Input: argv array reference.
+# Output: hash reference with workbook and sheet keys when passed.
+sub _parse_targeting_options {
+    my ($argv) = @_;
+    my $workbook = q{};
+    my $sheet    = q{};
+    my @filtered;
+    while (@{$argv}) {
+        my $token = shift @{$argv};
+        if ( $token eq '--workbook' ) {
+            die "Usage: --workbook NAME\n" if !@{$argv};
+            $workbook = shift @{$argv};
+            next;
+        }
+        if ( $token eq '--sheet' ) {
+            die "Usage: --sheet NAME\n" if !@{$argv};
+            $sheet = shift @{$argv};
+            next;
+        }
+        push @filtered, $token;
+    }
+
+    @{$argv} = @filtered;
+    my %target;
+    $target{workbook} = $workbook if $workbook ne q{};
+    $target{sheet}    = $sheet    if $sheet ne q{};
+    return \%target;
+}
+
+# _read_local_csv_rows($path)
+# Reads one local CSV file into a row matrix.
+# Input: local CSV path.
+# Output: array reference of array references.
+sub _read_local_csv_rows {
+    my ($path) = @_;
+    open my $fh, '<', $path or die "Unable to read $path: $!";
+    my $csv = Text::CSV_PP->new( { binary => 1 } )
+      or die "Unable to initialize CSV parser\n";
+    my @rows;
+    while ( my $row = $csv->getline($fh) ) {
+        push @rows, [ map { defined $_ ? $_ : q{} } @{$row} ];
+    }
+    close $fh;
+    return \@rows;
+}
+
+# _parse_inline_rows($spec)
+# Parses one semicolon-delimited row spec into a row matrix.
+# Input: string like "a,b;c,d".
+# Output: array reference of array references.
+sub _parse_inline_rows {
+    my ($spec) = @_;
+    my @rows = map { [ split /\s*,\s*/, $_, -1 ] } split /\s*;\s*/, $spec, -1;
+    return \@rows;
 }
 
 # _interactive_excel_action($config, $payload)
@@ -591,6 +964,123 @@ sub _interactive_inner_script {
     my $script = <<'POWERSHELL';
 $ProgressPreference = 'SilentlyContinue'
 $logPath = __LOG_PATH__
+
+function Resolve-Workbook {
+  param(
+    $excel,
+    $payload,
+    [bool]$AllowCreate = $false
+  )
+  $workbook = $null
+  if ($payload.workbook) {
+    foreach ($candidate in @($excel.Workbooks)) {
+      if ($candidate.Name -eq [string]$payload.workbook -or $candidate.FullName -eq [string]$payload.workbook) {
+        $workbook = $candidate
+        break
+      }
+    }
+    if (-not $workbook) {
+      throw ('Workbook not found: ' + [string]$payload.workbook)
+    }
+    $workbook.Activate()
+  }
+  else {
+    $workbook = $excel.ActiveWorkbook
+  }
+  if (-not $workbook -and $AllowCreate) {
+    $workbook = $excel.Workbooks.Add()
+  }
+  if (-not $workbook) {
+    throw 'No active workbook'
+  }
+  return $workbook
+}
+
+function Resolve-Sheet {
+  param(
+    $excel,
+    $workbook,
+    $payload
+  )
+  $sheet = $null
+  if ($payload.sheet) {
+    try {
+      $sheet = $workbook.Worksheets.Item([string]$payload.sheet)
+    }
+    catch {
+      throw ('Sheet not found: ' + [string]$payload.sheet)
+    }
+  }
+  elseif ($excel.ActiveWorkbook -and $excel.ActiveWorkbook.Name -eq $workbook.Name -and $excel.ActiveSheet) {
+    $sheet = $excel.ActiveSheet
+  }
+  if (-not $sheet) {
+    $sheet = $workbook.Worksheets.Item(1)
+  }
+  $sheet.Activate()
+  return $sheet
+}
+
+function Get-RangeRows {
+  param($range)
+  $rows = @()
+  for ($rowIndex = 1; $rowIndex -le $range.Rows.Count; $rowIndex++) {
+    $values = @()
+    for ($columnIndex = 1; $columnIndex -le $range.Columns.Count; $columnIndex++) {
+      $values += [string]$range.Item($rowIndex, $columnIndex).Text
+    }
+    $rows += [ordered]@{
+      index = $rowIndex
+      values = $values
+    }
+  }
+  return $rows
+}
+
+function Get-CellMatches {
+  param(
+    $sheet,
+    [string]$Query
+  )
+  $matches = @()
+  $used = $sheet.UsedRange
+  foreach ($cell in @($used.Cells)) {
+    $text = [string]$cell.Text
+    if ($text -like ('*' + $Query + '*')) {
+      $matches += [ordered]@{
+        address = $cell.Address($false, $false)
+        value = $text
+      }
+    }
+  }
+  return $matches
+}
+
+function Escape-CsvValue {
+  param([string]$Value)
+  if ($null -eq $Value) { return '' }
+  if ($Value.Contains('"') -or $Value.Contains(',') -or $Value.Contains("`n") -or $Value.Contains("`r")) {
+    return '"' + $Value.Replace('"', '""') + '"'
+  }
+  return $Value
+}
+
+function Write-CsvRows {
+  param(
+    $Rows,
+    [string]$Path
+  )
+  $lines = @()
+  foreach ($row in $Rows) {
+    $escaped = @()
+    foreach ($value in @($row.values)) {
+      $escaped += (Escape-CsvValue -Value ([string]$value))
+    }
+    $lines += ($escaped -join ',')
+  }
+  Set-Content -Path $Path -Value $lines -Encoding UTF8
+}
+
 try {
   $json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(__PAYLOAD_B64__))
   $payload = $json | ConvertFrom-Json
@@ -619,12 +1109,8 @@ try {
     }
   }
   elseif ($payload.action -eq 'set-cell') {
-    $wb = $excel.ActiveWorkbook
-    if (-not $wb) { $wb = $excel.Workbooks.Add() }
-    $ws = $null
-    if ($payload.sheet) { $ws = $wb.Worksheets.Item([string]$payload.sheet) }
-    if (-not $ws) { $ws = $excel.ActiveSheet }
-    if (-not $ws) { $ws = $wb.Worksheets.Item(1) }
+    $wb = Resolve-Workbook -excel $excel -payload $payload -AllowCreate $true
+    $ws = Resolve-Sheet -excel $excel -workbook $wb -payload $payload
     $written = @()
     foreach ($cell in $payload.cells) {
       $address = [string]$cell.address
@@ -644,12 +1130,8 @@ try {
     }
   }
   elseif ($payload.action -eq 'get-cell') {
-    $wb = $excel.ActiveWorkbook
-    if (-not $wb) { throw 'No active workbook' }
-    $ws = $null
-    if ($payload.sheet) { $ws = $wb.Worksheets.Item([string]$payload.sheet) }
-    if (-not $ws) { $ws = $excel.ActiveSheet }
-    if (-not $ws) { $ws = $wb.Worksheets.Item(1) }
+    $wb = Resolve-Workbook -excel $excel -payload $payload
+    $ws = Resolve-Sheet -excel $excel -workbook $wb -payload $payload
     $values = @()
     foreach ($address in $payload.addresses) {
       $values += [ordered]@{
@@ -666,8 +1148,7 @@ try {
     }
   }
   elseif ($payload.action -eq 'save-as') {
-    $wb = $excel.ActiveWorkbook
-    if (-not $wb) { throw 'No active workbook' }
+    $wb = Resolve-Workbook -excel $excel -payload $payload
     $path = [string]$payload.path
     $format = $null
     if ($path -match '\.xls$') {
@@ -694,8 +1175,7 @@ try {
     }
   }
   elseif ($payload.action -eq 'close-workbook') {
-    $wb = $excel.ActiveWorkbook
-    if (-not $wb) { throw 'No active workbook' }
+    $wb = Resolve-Workbook -excel $excel -payload $payload
     $name = $wb.Name
     $wb.Close($false)
     $result = [ordered]@{
@@ -704,6 +1184,150 @@ try {
       closed_workbook = $name
       workbook_count = [int]$excel.Workbooks.Count
       excel_visible = [bool]$excel.Visible
+    }
+  }
+  elseif ($payload.action -eq 'list-workbooks') {
+    $workbooks = @()
+    foreach ($wb in @($excel.Workbooks)) {
+      $workbooks += [ordered]@{
+        name = [string]$wb.Name
+        path = [string]$wb.FullName
+        active_sheet = [string]$wb.Worksheets.Item(1).Name
+      }
+    }
+    $result = [ordered]@{
+      ok = $true
+      action = 'list-workbooks'
+      workbook_count = [int]$excel.Workbooks.Count
+      active_workbook = if ($excel.ActiveWorkbook) { [string]$excel.ActiveWorkbook.Name } else { $null }
+      active_sheet = if ($excel.ActiveSheet) { [string]$excel.ActiveSheet.Name } else { $null }
+      workbooks = $workbooks
+    }
+  }
+  elseif ($payload.action -eq 'activate-workbook') {
+    $wb = Resolve-Workbook -excel $excel -payload $payload
+    $ws = Resolve-Sheet -excel $excel -workbook $wb -payload $payload
+    $result = [ordered]@{
+      ok = $true
+      action = 'activate-workbook'
+      active_workbook = [string]$wb.Name
+      active_sheet = [string]$ws.Name
+    }
+  }
+  elseif ($payload.action -eq 'list-sheets') {
+    $wb = Resolve-Workbook -excel $excel -payload $payload
+    $sheets = @()
+    for ($i = 1; $i -le $wb.Worksheets.Count; $i++) {
+      $ws = $wb.Worksheets.Item($i)
+      $sheets += [ordered]@{
+        index = $i
+        name = [string]$ws.Name
+      }
+    }
+    $activeSheet = Resolve-Sheet -excel $excel -workbook $wb -payload $payload
+    $result = [ordered]@{
+      ok = $true
+      action = 'list-sheets'
+      workbook = [string]$wb.Name
+      active_sheet = [string]$activeSheet.Name
+      sheets = $sheets
+    }
+  }
+  elseif ($payload.action -eq 'range-get') {
+    $wb = Resolve-Workbook -excel $excel -payload $payload
+    $ws = Resolve-Sheet -excel $excel -workbook $wb -payload $payload
+    $targetRange = $ws.Range([string]$payload.range)
+    $rows = Get-RangeRows -range $targetRange
+    $result = [ordered]@{
+      ok = $true
+      action = 'range-get'
+      active_workbook = [string]$wb.Name
+      active_sheet = [string]$ws.Name
+      range = [string]$targetRange.Address($false, $false)
+      row_count = [int]$targetRange.Rows.Count
+      column_count = [int]$targetRange.Columns.Count
+      rows = $rows
+    }
+  }
+  elseif ($payload.action -eq 'range-set') {
+    $wb = Resolve-Workbook -excel $excel -payload $payload -AllowCreate $true
+    $ws = Resolve-Sheet -excel $excel -workbook $wb -payload $payload
+    $targetRange = $ws.Range([string]$payload.range)
+    $expectedRows = [int]$targetRange.Rows.Count
+    $expectedColumns = [int]$targetRange.Columns.Count
+    if ($payload.rows.Count -ne $expectedRows) {
+      throw ('Range row count mismatch for ' + [string]$payload.range)
+    }
+    for ($rowIndex = 0; $rowIndex -lt $payload.rows.Count; $rowIndex++) {
+      if ($payload.rows[$rowIndex].Count -ne $expectedColumns) {
+        throw ('Range column count mismatch for ' + [string]$payload.range)
+      }
+      for ($columnIndex = 0; $columnIndex -lt $payload.rows[$rowIndex].Count; $columnIndex++) {
+        $targetRange.Item($rowIndex + 1, $columnIndex + 1).Value2 = [string]$payload.rows[$rowIndex][$columnIndex]
+      }
+    }
+    $result = [ordered]@{
+      ok = $true
+      action = 'range-set'
+      active_workbook = [string]$wb.Name
+      active_sheet = [string]$ws.Name
+      range = [string]$targetRange.Address($false, $false)
+      row_count = $expectedRows
+      column_count = $expectedColumns
+      rows = Get-RangeRows -range $targetRange
+    }
+  }
+  elseif ($payload.action -eq 'find') {
+    $wb = Resolve-Workbook -excel $excel -payload $payload
+    $ws = Resolve-Sheet -excel $excel -workbook $wb -payload $payload
+    $matches = Get-CellMatches -sheet $ws -Query ([string]$payload.query)
+    $result = [ordered]@{
+      ok = $true
+      action = 'find'
+      workbook = [string]$wb.Name
+      sheet = [string]$ws.Name
+      query = [string]$payload.query
+      matches = $matches
+    }
+  }
+  elseif ($payload.action -eq 'export-csv') {
+    $wb = Resolve-Workbook -excel $excel -payload $payload
+    $ws = Resolve-Sheet -excel $excel -workbook $wb -payload $payload
+    $targetRange = if ($payload.range) { $ws.Range([string]$payload.range) } else { $ws.UsedRange }
+    $rows = Get-RangeRows -range $targetRange
+    Write-CsvRows -Rows $rows -Path ([string]$payload.export_path)
+    $result = [ordered]@{
+      ok = $true
+      action = 'export-csv'
+      workbook = [string]$wb.Name
+      sheet = [string]$ws.Name
+      range = [string]$targetRange.Address($false, $false)
+      export_path = [string]$payload.export_path
+      row_count = [int]$targetRange.Rows.Count
+      column_count = [int]$targetRange.Columns.Count
+    }
+  }
+  elseif ($payload.action -eq 'import-csv') {
+    $wb = Resolve-Workbook -excel $excel -payload $payload -AllowCreate $true
+    $ws = Resolve-Sheet -excel $excel -workbook $wb -payload $payload
+    $start = $ws.Range([string]$payload.start_cell)
+    $rowCount = [int]$payload.rows.Count
+    $columnCount = if ($rowCount -gt 0) { [int]$payload.rows[0].Count } else { 0 }
+    for ($rowIndex = 0; $rowIndex -lt $rowCount; $rowIndex++) {
+      for ($columnIndex = 0; $columnIndex -lt $payload.rows[$rowIndex].Count; $columnIndex++) {
+        $start.Offset($rowIndex, $columnIndex).Value2 = [string]$payload.rows[$rowIndex][$columnIndex]
+      }
+    }
+    $targetRange = $start.Resize($rowCount, $columnCount)
+    $result = [ordered]@{
+      ok = $true
+      action = 'import-csv'
+      workbook = [string]$wb.Name
+      sheet = [string]$ws.Name
+      range = [string]$targetRange.Address($false, $false)
+      row_count = $rowCount
+      column_count = $columnCount
+      rows = Get-RangeRows -range $targetRange
     }
   }
   else {

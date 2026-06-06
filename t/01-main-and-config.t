@@ -1,6 +1,7 @@
 use strict;
 use warnings;
 
+use File::Path qw(make_path);
 use File::Temp qw(tempdir);
 use Test::More;
 
@@ -381,6 +382,124 @@ subtest 'output helpers render tables and parse output options' => sub {
     like( $close, qr/Excel Visible/, 'close summary includes visibility row' );
     like( $close, qr/\bno\b/, 'close summary renders false visibility' );
 
+    my $workbooks = Excel::CLI::_summarize_result(
+        {
+            ok              => 1,
+            action          => 'list-workbooks',
+            active_workbook => 'Budget.xlsx',
+            active_sheet    => 'Summary',
+            workbooks       => [
+                { name => 'Budget.xlsx', path => 'C:\\Docs\\Budget.xlsx', active_sheet => 'Summary' },
+                { name => 'Notes.xlsx',  path => 'C:\\Docs\\Notes.xlsx',  active_sheet => 'Sheet1' },
+            ],
+        }
+    );
+    like( $workbooks, qr/Excel Workbooks/, 'list-workbooks summary title' );
+    like( $workbooks, qr/Notes\.xlsx/, 'list-workbooks summary includes workbook row' );
+
+    my $activate = Excel::CLI::_summarize_result(
+        {
+            ok              => 1,
+            action          => 'activate-workbook',
+            active_workbook => 'Budget.xlsx',
+            active_sheet    => 'Summary',
+        }
+    );
+    like( $activate, qr/Excel Activate Workbook/, 'activate-workbook summary title' );
+
+    my $sheets = Excel::CLI::_summarize_result(
+        {
+            ok           => 1,
+            action       => 'list-sheets',
+            workbook     => 'Budget.xlsx',
+            active_sheet => 'Summary',
+            sheets       => [
+                { index => 1, name => 'Summary' },
+                { index => 2, name => 'Data' },
+            ],
+        }
+    );
+    like( $sheets, qr/Excel Sheets/, 'list-sheets summary title' );
+    like( $sheets, qr/\bData\b/, 'list-sheets summary includes sheet row' );
+
+    my $range_read = Excel::CLI::_summarize_result(
+        {
+            ok              => 1,
+            action          => 'range-get',
+            active_workbook => 'Budget.xlsx',
+            active_sheet    => 'Summary',
+            range           => 'A1:B2',
+            row_count       => 2,
+            column_count    => 2,
+            rows            => [
+                { index => 1, values => [ 'North', '10' ] },
+                { index => 2, values => [ 'South', '20' ] },
+            ],
+        }
+    );
+    like( $range_read, qr/Excel Range Read/, 'range-get summary title' );
+    like( $range_read, qr/North \| 10/, 'range-get summary includes row values' );
+
+    my $range_write = Excel::CLI::_summarize_result(
+        {
+            ok              => 1,
+            action          => 'range-set',
+            active_workbook => 'Budget.xlsx',
+            active_sheet    => 'Summary',
+            range           => 'A1:B2',
+            row_count       => 2,
+            column_count    => 2,
+            rows            => [
+                { index => 1, values => [ 'North', '10' ] },
+            ],
+        }
+    );
+    like( $range_write, qr/Excel Range Written/, 'range-set summary title' );
+
+    my $import = Excel::CLI::_summarize_result(
+        {
+            ok           => 1,
+            action       => 'import-csv',
+            workbook     => 'Budget.xlsx',
+            sheet        => 'Summary',
+            range        => 'B2:C3',
+            row_count    => 2,
+            column_count => 2,
+            rows         => [
+                { index => 1, values => [ 'North', '10' ] },
+            ],
+        }
+    );
+    like( $import, qr/Excel CSV Imported/, 'import-csv summary title' );
+
+    my $find = Excel::CLI::_summarize_result(
+        {
+            ok       => 1,
+            action   => 'find',
+            workbook => 'Budget.xlsx',
+            sheet    => 'Summary',
+            query    => 'North',
+            matches  => [
+                { address => 'A1', value => 'North' },
+            ],
+        }
+    );
+    like( $find, qr/Excel Find/, 'find summary title' );
+    like( $find, qr/A1/, 'find summary includes match row' );
+
+    my $export = Excel::CLI::_summarize_result(
+        {
+            ok          => 1,
+            action      => 'export-csv',
+            workbook    => 'Budget.xlsx',
+            sheet       => 'Summary',
+            range       => 'A1:B3',
+            export_path => 'C:\\Temp\\budget.csv',
+        }
+    );
+    like( $export, qr/Excel CSV Export/, 'export-csv summary title' );
+    like( $export, qr/C:\\Temp\\budget\.csv/, 'export-csv summary path' );
+
     my $generic = Excel::CLI::_summarize_result( { ok => 1 } );
     like( $generic, qr/Excel Result/, 'generic summary title' );
 
@@ -430,6 +549,21 @@ subtest 'output helpers render tables and parse output options' => sub {
 
     my $named = Excel::CLI::_render_named_table( 'Named', [ [ 'One', '1' ] ] );
     like( $named, qr/^Named/m, 'render_named_table prints title' );
+
+    my @target_argv = ( '--workbook', 'Book1', '--sheet', 'Sheet1', 'A1' );
+    my $target = Excel::CLI::_parse_targeting_options( \@target_argv );
+    is_deeply( $target, { workbook => 'Book1', sheet => 'Sheet1' }, 'targeting options extracted' );
+    is_deeply( \@target_argv, ['A1'], 'targeting options removed from argv' );
+
+    my $temp = tempdir( CLEANUP => 1 );
+    my $csv  = "$temp/data.csv";
+    open my $csv_fh, '>', $csv or die $!;
+    print {$csv_fh} "A,B\nC,D\n";
+    close $csv_fh;
+    is_deeply( Excel::CLI::_read_local_csv_rows($csv), [ [ 'A', 'B' ], [ 'C', 'D' ] ],
+        'local csv rows parsed' );
+    is_deeply( Excel::CLI::_parse_inline_rows('1,2;3,4'), [ [ '1', '2' ], [ '3', '4' ] ],
+        'inline row spec parsed' );
 
     {
         my @bad = ('-o');
@@ -521,9 +655,17 @@ subtest 'main dispatch validates inputs and routes actions' => sub {
     }
 
     my %handlers = (
+        'activate-workbook' => '_activate_workbook',
+        'export-csv'        => '_export_csv',
+        find               => '_find_text',
         status           => '_status',
+        'import-csv'      => '_import_csv',
+        'list-sheets'     => '_list_sheets',
+        'list-workbooks'  => '_list_workbooks',
         open             => '_interactive_excel_action',
         new              => '_interactive_excel_action',
+        'range-get'       => '_range_get',
+        'range-set'       => '_range_set',
         'set-cell'       => '_set_cell',
         'get-cell'       => '_get_cell',
         'save-as'        => '_save_as',
@@ -537,6 +679,54 @@ subtest 'main dispatch validates inputs and routes actions' => sub {
         local *Excel::CLI::_status = sub {
             push @seen, 'status';
             return { ok => 1, which => 'status' };
+        };
+        local *Excel::CLI::_activate_workbook = sub {
+            my ( $config, $argv ) = @_;
+            push @seen, 'activate-workbook';
+            is_deeply( $argv, ['arg'], 'activate-workbook argv forwarded' );
+            return { ok => 1, which => 'activate-workbook' };
+        };
+        local *Excel::CLI::_list_workbooks = sub {
+            my ( $config, $argv ) = @_;
+            push @seen, 'list-workbooks';
+            is_deeply( $argv, ['arg'], 'list-workbooks argv forwarded' );
+            return { ok => 1, which => 'list-workbooks' };
+        };
+        local *Excel::CLI::_list_sheets = sub {
+            my ( $config, $argv ) = @_;
+            push @seen, 'list-sheets';
+            is_deeply( $argv, ['arg'], 'list-sheets argv forwarded' );
+            return { ok => 1, which => 'list-sheets' };
+        };
+        local *Excel::CLI::_range_get = sub {
+            my ( $config, $argv ) = @_;
+            push @seen, 'range-get';
+            is_deeply( $argv, ['arg'], 'range-get argv forwarded' );
+            return { ok => 1, which => 'range-get' };
+        };
+        local *Excel::CLI::_range_set = sub {
+            my ( $config, $argv ) = @_;
+            push @seen, 'range-set';
+            is_deeply( $argv, ['arg'], 'range-set argv forwarded' );
+            return { ok => 1, which => 'range-set' };
+        };
+        local *Excel::CLI::_find_text = sub {
+            my ( $config, $argv ) = @_;
+            push @seen, 'find';
+            is_deeply( $argv, ['arg'], 'find argv forwarded' );
+            return { ok => 1, which => 'find' };
+        };
+        local *Excel::CLI::_export_csv = sub {
+            my ( $config, $argv ) = @_;
+            push @seen, 'export-csv';
+            is_deeply( $argv, ['arg'], 'export-csv argv forwarded' );
+            return { ok => 1, which => 'export-csv' };
+        };
+        local *Excel::CLI::_import_csv = sub {
+            my ( $config, $argv ) = @_;
+            push @seen, 'import-csv';
+            is_deeply( $argv, ['arg'], 'import-csv argv forwarded' );
+            return { ok => 1, which => 'import-csv' };
         };
         local *Excel::CLI::_interactive_excel_action = sub {
             my ( $config, $payload ) = @_;
