@@ -38,6 +38,9 @@ This skill adds:
 - `dashboard excel.save-as`
 - `dashboard excel.close-workbook`
 
+By default these commands print a human-readable summary table. Use
+`-o json` when you need the full JSON payload instead.
+
 ## Layout
 
 - `cli/`
@@ -70,7 +73,8 @@ The skill stores user-specific runtime config in:
 ```
 
 If that file does not exist yet, every command except `dashboard excel.init`
-returns a JSON reminder that explains how to initialize the skill.
+returns a human-readable reminder that explains how to initialize the skill.
+Use `-o json` if you need the full reminder payload.
 
 ## How To Use
 
@@ -90,6 +94,12 @@ Check the current Excel session visibility:
 
 ```bash
 dashboard excel.status
+```
+
+Get the same status payload as full JSON:
+
+```bash
+dashboard excel.status -o json
 ```
 
 Attach to a visible Excel session:
@@ -158,7 +168,8 @@ dashboard excel.get-cell --sheet Sheet2 A1 A2
 ## Edge Cases
 
 - if the skill is not configured yet, the command returns a JSON reminder
-  instead of failing with an unstructured stack trace
+  summary instead of failing with an unstructured stack trace, and `-o json`
+  returns the fuller payload
 - if `dashboard excel.set-cell` is called without assignments, it exits with a
   usage error
 - if `dashboard excel.get-cell` is called without any addresses, it exits with

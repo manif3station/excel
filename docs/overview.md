@@ -24,3 +24,6 @@ The current command surface is:
 - `dashboard excel.get-cell`
 - `dashboard excel.save-as`
 - `dashboard excel.close-workbook`
+
+By default each command prints a human-readable summary table. Append
+`-o json` when the caller needs the full JSON payload instead.

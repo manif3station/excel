@@ -1,5 +1,9 @@
 Revision history for excel
 
+0.03 2026-06-06
+  - add summary-first CLI output with full JSON behind -o json
+  - document the new output contract and verify it in Docker
+
 0.02 2026-06-06
   - standardize the skill repo layout with governance, docs, tests, and license
   - document and verify the existing Windows Excel control CLI contract

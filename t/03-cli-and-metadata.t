@@ -2,6 +2,7 @@ use strict;
 use warnings;
 
 use File::Temp qw(tempdir);
+use Capture::Tiny qw(capture);
 use JSON::XS qw(decode_json);
 use Test::More;
 
@@ -38,9 +39,14 @@ subtest 'init cli works from an installed-style path' => sub {
     my $home = tempdir( CLEANUP => 1 );
     local $ENV{HOME} = $home;
 
-    my $output = q{};
-    my $rc = system( $^X, 'cli/init', '--local', '--windows-user', 'excel-user' );
+    my ( $stdout, $stderr, $rc );
+    ( $stdout, $stderr ) = capture {
+        $rc = system( $^X, 'cli/init', '--local', '--windows-user', 'excel-user' );
+    };
     is( $rc >> 8, 0, 'init cli exits successfully' );
+    like( $stdout, qr/Excel Init/, 'default init cli prints summary title' );
+    like( $stdout, qr/excel-user/, 'default init cli prints windows user summary' );
+    is( $stderr, q{}, 'default init cli has no stderr' );
 
     open my $fh, '<', "$home/.excel/config.json" or die $!;
     local $/;
@@ -51,12 +57,26 @@ subtest 'init cli works from an installed-style path' => sub {
     is( $saved->{windows_user}, 'excel-user', 'installed-style init stored user' );
 };
 
+subtest 'json cli mode returns the full payload' => sub {
+    my $home = tempdir( CLEANUP => 1 );
+    local $ENV{HOME} = $home;
+
+    my ( $stdout, $stderr, $rc );
+    ( $stdout, $stderr ) = capture {
+        $rc = system( $^X, 'cli/init', '--local', '--windows-user', 'excel-user', '-o', 'json' );
+    };
+    is( $rc >> 8, 0, 'json init cli exits successfully' );
+    like( $stdout, qr/"action"\s*:\s*"init"/, 'json init cli returns json payload' );
+    like( $stdout, qr/"windows_user"\s*:\s*"excel-user"/, 'json init cli returns full config payload' );
+    is( $stderr, q{}, 'json init cli has no stderr' );
+};
+
 subtest 'version metadata exists' => sub {
     open my $fh, '<', '.env' or die $!;
     local $/;
     my $env = <$fh>;
     close $fh;
-    like( $env, qr/^VERSION=0\.02$/m, '.env stores version metadata' );
+    like( $env, qr/^VERSION=0\.03$/m, '.env stores version metadata' );
 };
 
 done_testing;

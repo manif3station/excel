@@ -17,7 +17,13 @@ The skill stores user-owned runtime config under:
 ```
 
 If the config does not exist yet, every command except `dashboard excel.init`
-returns a JSON reminder that explains how to initialize the skill.
+returns a human-readable reminder that explains how to initialize the skill.
+Use `-o json` when you need the full payload instead.
+
+## Output Modes
+
+- default output is a human-readable summary table
+- `-o json` returns the full JSON payload for the command
 
 ## Setup
 
@@ -51,6 +57,12 @@ Show the current Excel and Explorer session visibility:
 
 ```bash
 dashboard excel.status
+```
+
+Show the full JSON status payload:
+
+```bash
+dashboard excel.status -o json
 ```
 
 Attach to a visible Excel session and report workbook visibility:

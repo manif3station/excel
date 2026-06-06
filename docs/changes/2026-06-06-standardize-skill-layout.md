@@ -11,3 +11,4 @@ This release adds:
 - automated tests for the CLI dispatch, config handling, Windows bridge
   scripting, and command wrappers
 - Docker verification and coverage evidence
+- a follow-up summary-first CLI output contract with full JSON behind `-o json`

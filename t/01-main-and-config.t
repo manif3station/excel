@@ -9,7 +9,7 @@ use lib 'lib';
 use Excel::CLI ();
 
 sub capture_print_result {
-    my ($result) = @_;
+    my ( $result, %args ) = @_;
     my ( $stdout, $stderr ) = ( q{}, q{} );
     my $exit;
     {
@@ -17,23 +17,30 @@ sub capture_print_result {
         open my $err, '>', \$stderr or die $!;
         local *STDOUT = $out;
         local *STDERR = $err;
-        $exit = Excel::CLI::_print_result($result);
+        $exit = Excel::CLI::_print_result( $result, %args );
     }
     return ( $exit, $stdout, $stderr );
 }
 
-subtest 'print_result emits canonical json to the right stream' => sub {
+subtest 'print_result emits summary by default and json on request' => sub {
     my ( $ok_exit, $ok_stdout, $ok_stderr ) =
       capture_print_result( { action => 'demo', ok => 1 } );
     is( $ok_exit, 0, 'success exit code' );
-    like( $ok_stdout, qr/"ok"\s*:\s*1/, 'success printed to stdout' );
+    like( $ok_stdout, qr/Excel Result/, 'default success prints summary title' );
     is( $ok_stderr, q{}, 'no stderr on success' );
 
     my ( $bad_exit, $bad_stdout, $bad_stderr ) =
       capture_print_result( { error => 'broken', ok => 0 } );
     is( $bad_exit, 1, 'failure exit code' );
     is( $bad_stdout, q{}, 'no stdout on failure' );
-    like( $bad_stderr, qr/"error"\s*:\s*"broken"/, 'failure printed to stderr' );
+    like( $bad_stderr, qr/Excel Error/, 'default failure prints summary title' );
+    like( $bad_stderr, qr/broken/, 'default failure prints error text' );
+
+    my ( $json_exit, $json_stdout, $json_stderr ) =
+      capture_print_result( { action => 'demo', ok => 1 }, format => 'json' );
+    is( $json_exit, 0, 'json success exit code' );
+    like( $json_stdout, qr/"ok"\s*:\s*1/, 'json success printed to stdout' );
+    is( $json_stderr, q{}, 'json success has no stderr' );
 };
 
 subtest 'runtime config helpers use HOME and persist canonical json' => sub {
@@ -230,6 +237,215 @@ subtest 'misc helper functions normalize addresses and quote safely' => sub {
         'shell quote escapes single quotes' );
 };
 
+subtest 'output helpers render tables and parse output options' => sub {
+    my @argv = ( 'A1=Hello', '-o', 'json', 'A2=World' );
+    my $format = Excel::CLI::_extract_output_format( \@argv );
+    is( $format, 'json', 'json output format selected' );
+    is_deeply( \@argv, [ 'A1=Hello', 'A2=World' ], 'output option removed from argv' );
+
+    my $summary = Excel::CLI::_summarize_result(
+        {
+            ok     => 1,
+            action => 'set-cell',
+            active_workbook => 'Book1',
+            active_sheet    => 'Sheet1',
+            cells           => [
+                { address => 'A1', value => 'Hello' },
+                { address => 'A2', value => 'World' },
+            ],
+        }
+    );
+    like( $summary, qr/Excel Cells Written/, 'set-cell summary title' );
+    like( $summary, qr/\|\s*Cell\s*\|\s*Value\s*\|/, 'set-cell summary renders grid' );
+    like( $summary, qr/Hello/, 'set-cell summary includes cell value' );
+
+    my $status = Excel::CLI::_summarize_result(
+        {
+            ok       => 1,
+            action   => 'status',
+            host     => 'windows-host',
+            mode     => 'ssh',
+            user     => 'operator',
+            explorer => { Id => 42, UserName => 'operator' },
+            excel    => [],
+        }
+    );
+    like( $status, qr/Excel Status/, 'status summary title' );
+    like( $status, qr/windows-host/, 'status summary includes host' );
+
+    my $status_with_excel = Excel::CLI::_summarize_result(
+        {
+            ok       => 1,
+            action   => 'status',
+            host     => 'windows-host',
+            mode     => 'ssh',
+            user     => 'operator',
+            explorer => { Id => 42, UserName => 'operator' },
+            excel    => [
+                {
+                    Id              => 88,
+                    UserName        => 'operator',
+                    SessionId       => 1,
+                    MainWindowTitle => 'Budget.xlsx',
+                },
+            ],
+        }
+    );
+    like( $status_with_excel, qr/Budget\.xlsx/, 'status summary renders excel process table' );
+
+    my $init = Excel::CLI::_summarize_result(
+        {
+            ok          => 1,
+            action      => 'init',
+            config_path => '/tmp/.excel/config.json',
+            config      => {
+                mode         => 'ssh',
+                windows_user => 'operator',
+                ssh_server   => 'windows-host',
+                task_prefix  => 'ExcelSkill',
+                log_root     => 'C:\\Logs',
+            },
+        }
+    );
+    like( $init, qr/Excel Init/, 'init summary title' );
+    like( $init, qr/windows-host/, 'init summary includes ssh server' );
+
+    my $removed = Excel::CLI::_summarize_result(
+        {
+            ok                    => 1,
+            action                => 'init',
+            config_path           => '/tmp/.excel/config.json',
+            removed_server        => 'windows-host',
+            remaining_ssh_servers => [],
+        }
+    );
+    like( $removed, qr/Removed Server/, 'remove-server summary includes removed server row' );
+    like( $removed, qr/\(none\)/, 'remove-server summary shows no remaining servers' );
+
+    my $open = Excel::CLI::_summarize_result(
+        {
+            ok        => 1,
+            action    => 'open',
+            host      => 'windows-host',
+            visible   => 1,
+            workbooks => 2,
+        }
+    );
+    like( $open, qr/Open Workbooks/, 'open summary includes workbook count' );
+
+    my $new = Excel::CLI::_summarize_result(
+        {
+            ok              => 1,
+            action          => 'new',
+            workbook_count  => 1,
+            active_workbook => 'Book1',
+            active_sheet    => 'Sheet1',
+        }
+    );
+    like( $new, qr/Active Sheet/, 'new summary includes active sheet' );
+
+    my $get = Excel::CLI::_summarize_result(
+        {
+            ok              => 1,
+            action          => 'get-cell',
+            active_workbook => 'Book1',
+            active_sheet    => 'Sheet1',
+            cells           => [
+                { address => 'A1', value => '42' },
+            ],
+        }
+    );
+    like( $get, qr/Excel Cells Read/, 'get-cell summary title' );
+    like( $get, qr/\bRead\b/, 'get-cell summary verb' );
+
+    my $save = Excel::CLI::_summarize_result(
+        {
+            ok              => 1,
+            action          => 'save-as',
+            active_workbook => 'Book1',
+            saved_path      => 'C:\\Temp\\Book1.xlsx',
+            format          => 51,
+        }
+    );
+    like( $save, qr/C:\\Temp\\Book1\.xlsx/, 'save summary includes target path' );
+
+    my $close = Excel::CLI::_summarize_result(
+        {
+            ok              => 1,
+            action          => 'close-workbook',
+            closed_workbook => 'Book1',
+            workbook_count  => 0,
+            excel_visible   => 0,
+        }
+    );
+    like( $close, qr/Excel Visible/, 'close summary includes visibility row' );
+    like( $close, qr/\bno\b/, 'close summary renders false visibility' );
+
+    my $generic = Excel::CLI::_summarize_result( { ok => 1 } );
+    like( $generic, qr/Excel Result/, 'generic summary title' );
+
+    my $error = Excel::CLI::_summarize_error(
+        {
+            ok          => 0,
+            error       => 'Excel is not configured yet',
+            reminder    => 'Run dashboard excel.init --local',
+            config_path => '/tmp/.excel/config.json',
+        }
+    );
+    like( $error, qr/Excel Error/, 'error summary title' );
+    like( $error, qr/Run dashboard excel\.init --local/, 'error summary includes reminder' );
+
+    my $detailed_error = Excel::CLI::_summarize_error(
+        {
+            ok     => 0,
+            task   => 'ExcelTask-1',
+            stdout => 'stdout text',
+            stderr => 'stderr text',
+        }
+    );
+    like( $detailed_error, qr/Unknown error/, 'error summary uses unknown error fallback' );
+    like( $detailed_error, qr/ExcelTask-1/, 'error summary includes task id' );
+    like( $detailed_error, qr/stdout text/, 'error summary includes stdout' );
+    like( $detailed_error, qr/stderr text/, 'error summary includes stderr' );
+
+    is( Excel::CLI::_bool_text(1), 'yes', 'bool_text yes' );
+    is( Excel::CLI::_bool_text(0), 'no', 'bool_text no' );
+    is( Excel::CLI::_bool_text(undef), 'no', 'bool_text undef is no' );
+    is( Excel::CLI::_value_or_na(undef), '(n/a)', 'undef normalized' );
+    is( Excel::CLI::_value_or_na(q{}), '(n/a)', 'empty string normalized' );
+    is( Excel::CLI::_value_or_na('alpha'), 'alpha', 'normal value preserved' );
+
+    my $json = Excel::CLI::_encode_json( { ok => 1, action => 'demo' } );
+    like( $json, qr/"action"\s*:\s*"demo"/, 'encode_json returns canonical payload' );
+
+    my $grid = Excel::CLI::_render_grid(
+        [ 'A', 'B' ],
+        [
+            [ 'alpha', undef ],
+            [ 'beta',  'value' ],
+        ]
+    );
+    like( $grid, qr/\|\s*A\s*\|\s*B\s*\|/, 'render_grid prints headers' );
+    like( $grid, qr/beta/, 'render_grid prints row values' );
+
+    my $named = Excel::CLI::_render_named_table( 'Named', [ [ 'One', '1' ] ] );
+    like( $named, qr/^Named/m, 'render_named_table prints title' );
+
+    {
+        my @bad = ('-o');
+        my $ok = eval { Excel::CLI::_extract_output_format( \@bad ); 1 };
+        ok( !$ok, 'missing -o value dies' );
+        like( $@, qr/Usage: -o json/, 'missing -o value usage' );
+    }
+
+    {
+        my @bad = ( '-o', 'yaml' );
+        my $ok = eval { Excel::CLI::_extract_output_format( \@bad ); 1 };
+        ok( !$ok, 'unsupported format dies' );
+        like( $@, qr/Unsupported output format: yaml/, 'unsupported format error' );
+    }
+};
+
 subtest 'main dispatch validates inputs and routes actions' => sub {
     {
         my $ok = eval { Excel::CLI::main(); 1 };
@@ -251,8 +467,9 @@ subtest 'main dispatch validates inputs and routes actions' => sub {
             return { ok => 1 };
         };
         local *Excel::CLI::_print_result = sub {
-            my ($result) = @_;
+            my ( $result, %args ) = @_;
             is( $result->{ok}, 1, 'init result sent to print_result' );
+            is( $args{format}, 'summary', 'default format sent to print_result' );
             return 7;
         };
         is( Excel::CLI::main( action => 'init', argv => ['--local'] ), 7,
@@ -266,16 +483,37 @@ subtest 'main dispatch validates inputs and routes actions' => sub {
             is_deeply( $argv, [], 'init defaults argv to empty array' );
             return { ok => 1 };
         };
-        local *Excel::CLI::_print_result = sub { return 8 };
+        local *Excel::CLI::_print_result = sub {
+            my ( $result, %args ) = @_;
+            is( $args{format}, 'summary', 'default format remains summary without argv' );
+            return 8;
+        };
         is( Excel::CLI::main( action => 'init' ), 8, 'init without argv uses empty arrayref' );
+    }
+
+    {
+        no warnings 'redefine';
+        local *Excel::CLI::_init_config = sub {
+            my ($argv) = @_;
+            is_deeply( $argv, ['--local'], 'json mode stripped from init argv' );
+            return { ok => 1 };
+        };
+        local *Excel::CLI::_print_result = sub {
+            my ( $result, %args ) = @_;
+            is( $args{format}, 'json', 'json format sent to print_result' );
+            return 9;
+        };
+        is( Excel::CLI::main( action => 'init', argv => [ '--local', '-o', 'json' ] ), 9,
+            'init json format dispatch returns print_result exit code' );
     }
 
     {
         no warnings 'redefine';
         local *Excel::CLI::_load_runtime_config = sub { return { error => 'need init', ok => 0 } };
         local *Excel::CLI::_print_result = sub {
-            my ($result) = @_;
+            my ( $result, %args ) = @_;
             is( $result->{error}, 'need init', 'config error forwarded to print_result' );
+            is( $args{format}, 'summary', 'config error uses default format' );
             return 4;
         };
         is( Excel::CLI::main( action => 'status', argv => [] ), 4,
@@ -330,7 +568,8 @@ subtest 'main dispatch validates inputs and routes actions' => sub {
             return { ok => 1, which => 'close-workbook' };
         };
         local *Excel::CLI::_print_result = sub {
-            my ($result) = @_;
+            my ( $result, %args ) = @_;
+            is( $args{format}, 'summary', 'default format forwarded for action dispatch' );
             return $result->{which};
         };
 
@@ -355,6 +594,12 @@ subtest 'main dispatch validates inputs and routes actions' => sub {
         my $ok = eval { Excel::CLI::main( action => 'unknown', argv => [] ); 1 };
         ok( !$ok, 'unknown action dies' );
         like( $@, qr/Unknown excel action: unknown/, 'unknown action message' );
+    }
+
+    {
+        my $ok = eval { Excel::CLI::main( action => 'status', argv => ['-o'] ); 1 };
+        ok( !$ok, 'bad global output option dies before dispatch' );
+        like( $@, qr/Usage: -o json/, 'bad global output option message' );
     }
 };
 

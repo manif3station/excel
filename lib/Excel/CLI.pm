@@ -11,17 +11,18 @@ use Getopt::Long qw(GetOptionsFromArray);
 use JSON::XS qw(decode_json encode_json);
 use MIME::Base64 qw(encode_base64);
 
-our $VERSION = '0.02';
+our $VERSION = '0.03';
 
 # main(%args)
 # Dispatches one Excel skill action from the dotted dashboard command.
 # Input: action name in "action" and argv array reference in "argv".
-# Output: prints one JSON result to STDOUT or STDERR and returns an exit code.
+# Output: prints either a human summary or full JSON and returns an exit code.
 sub main {
     my (%args) = @_;
     my $action = $args{action} || die "Missing action\n";
     my $argv   = $args{argv}   || [];
     die "argv must be an array reference\n" if ref($argv) ne 'ARRAY';
+    my $format = _extract_output_format($argv);
 
     my $result;
     if ( $action eq 'init' ) {
@@ -29,7 +30,7 @@ sub main {
     }
     else {
         my $config = _load_runtime_config();
-        return _print_result($config) if !$config->{ok};
+        return _print_result( $config, format => $format ) if !$config->{ok};
 
         if ( $action eq 'status' ) {
             $result = _status($config);
@@ -57,23 +58,272 @@ sub main {
         }
     }
 
-    return _print_result($result);
+    return _print_result( $result, format => $format );
 }
 
-# _print_result($result)
-# Prints one canonical JSON payload and returns an exit code based on ok.
-# Input: result hash reference.
+# _print_result($result, %args)
+# Prints one canonical JSON payload or one human-readable summary and returns an exit code.
+# Input: result hash reference and optional format override.
 # Output: numeric process exit code.
 sub _print_result {
-    my ($result) = @_;
-    my $json = JSON::XS->new->canonical->pretty->encode($result);
+    my ( $result, %args ) = @_;
+    my $format = $args{format} || 'summary';
+    my $output = $format eq 'json' ? _encode_json($result) : _summarize_result($result);
     if ( $result->{ok} ) {
-        print $json;
+        print $output;
         return 0;
     }
 
-    print STDERR $json;
+    print STDERR $output;
     return 1;
+}
+
+# _extract_output_format($argv)
+# Removes the shared CLI output option from argv and returns the selected format.
+# Input: argv array reference.
+# Output: output format string.
+sub _extract_output_format {
+    my ($argv) = @_;
+    my @filtered;
+    my $format = 'summary';
+    while (@{$argv}) {
+        my $token = shift @{$argv};
+        if ( $token eq '-o' ) {
+            die "Usage: -o json\n" if !@{$argv};
+            my $value = shift @{$argv};
+            die "Unsupported output format: $value\n" if $value ne 'json';
+            $format = 'json';
+            next;
+        }
+
+        push @filtered, $token;
+    }
+
+    @{$argv} = @filtered;
+    return $format;
+}
+
+# _encode_json($result)
+# Returns canonical pretty JSON for one result payload.
+# Input: result hash reference.
+# Output: JSON string.
+sub _encode_json {
+    my ($result) = @_;
+    return JSON::XS->new->canonical->pretty->encode($result);
+}
+
+# _summarize_result($result)
+# Returns a human-readable summary for one result payload.
+# Input: result hash reference.
+# Output: formatted text string.
+sub _summarize_result {
+    my ($result) = @_;
+    return _summarize_error($result) if !$result->{ok};
+
+    my $action = $result->{action} || '';
+    if ( $action eq 'init' ) {
+        my @rows = (
+            [ 'Status',      'Ready' ],
+            [ 'Config Path', $result->{config_path} || '' ],
+        );
+        if ( $result->{removed_server} ) {
+            push @rows, [ 'Removed Server', $result->{removed_server} ];
+            push @rows, [ 'Remaining SSH Servers', join( ', ', @{ $result->{remaining_ssh_servers} || [] } ) || '(none)' ];
+        }
+        elsif ( $result->{config} ) {
+            push @rows, [ 'Mode',         $result->{config}->{mode} || '' ];
+            push @rows, [ 'Windows User', $result->{config}->{windows_user} || '' ];
+            push @rows, [ 'SSH Server',   $result->{config}->{ssh_server} || '(none)' ];
+            push @rows, [ 'Task Prefix',  $result->{config}->{task_prefix} || '' ];
+            push @rows, [ 'Log Root',     $result->{config}->{log_root} || '' ];
+        }
+        return _render_named_table( 'Excel Init', \@rows );
+    }
+
+    if ( $action eq 'status' ) {
+        my @rows = (
+            [ 'Host',         $result->{host} || '' ],
+            [ 'Mode',         $result->{mode} || '' ],
+            [ 'Windows User', $result->{user} || '' ],
+            [ 'Explorer PID', _value_or_na( $result->{explorer}->{Id} ) ],
+            [ 'Explorer User', _value_or_na( $result->{explorer}->{UserName} ) ],
+            [ 'Excel Processes', scalar @{ $result->{excel} || [] } ],
+        );
+        my $text = _render_named_table( 'Excel Status', \@rows );
+        if ( @{ $result->{excel} || [] } ) {
+            $text .= "\n";
+            $text .= _render_grid(
+                [ 'PID', 'User', 'Session', 'Title' ],
+                [
+                    map {
+                        [
+                            _value_or_na( $_->{Id} ),
+                            _value_or_na( $_->{UserName} ),
+                            _value_or_na( $_->{SessionId} ),
+                            _value_or_na( $_->{MainWindowTitle} ),
+                        ]
+                    } @{ $result->{excel} }
+                ]
+            );
+        }
+        return $text;
+    }
+
+    if ( $action eq 'open' ) {
+        return _render_named_table(
+            'Excel Open',
+            [
+                [ 'Host',          _value_or_na( $result->{host} ) ],
+                [ 'Visible',       _bool_text( $result->{visible} ) ],
+                [ 'Open Workbooks', _value_or_na( $result->{workbooks} ) ],
+            ]
+        );
+    }
+
+    if ( $action eq 'new' ) {
+        return _render_named_table(
+            'Excel Workbook',
+            [
+                [ 'Action',          'Created' ],
+                [ 'Workbook Count',  _value_or_na( $result->{workbook_count} ) ],
+                [ 'Active Workbook', _value_or_na( $result->{active_workbook} ) ],
+                [ 'Active Sheet',    _value_or_na( $result->{active_sheet} ) ],
+            ]
+        );
+    }
+
+    if ( $action eq 'set-cell' || $action eq 'get-cell' ) {
+        my $title = $action eq 'set-cell' ? 'Excel Cells Written' : 'Excel Cells Read';
+        my $verb  = $action eq 'set-cell' ? 'Updated' : 'Read';
+        my $text = _render_named_table(
+            $title,
+            [
+                [ 'Action',          $verb ],
+                [ 'Active Workbook', _value_or_na( $result->{active_workbook} ) ],
+                [ 'Active Sheet',    _value_or_na( $result->{active_sheet} ) ],
+                [ 'Cell Count',      scalar @{ $result->{cells} || [] } ],
+            ]
+        );
+        if ( @{ $result->{cells} || [] } ) {
+            $text .= "\n";
+            $text .= _render_grid(
+                [ 'Cell', 'Value' ],
+                [
+                    map { [ _value_or_na( $_->{address} ), _value_or_na( $_->{value} ) ] }
+                      @{ $result->{cells} }
+                ]
+            );
+        }
+        return $text;
+    }
+
+    if ( $action eq 'save-as' ) {
+        return _render_named_table(
+            'Excel Save',
+            [
+                [ 'Action',          'Saved' ],
+                [ 'Active Workbook', _value_or_na( $result->{active_workbook} ) ],
+                [ 'Saved Path',      _value_or_na( $result->{saved_path} ) ],
+                [ 'Format',          _value_or_na( $result->{format} ) ],
+            ]
+        );
+    }
+
+    if ( $action eq 'close-workbook' ) {
+        return _render_named_table(
+            'Excel Close',
+            [
+                [ 'Action',            'Closed' ],
+                [ 'Closed Workbook',   _value_or_na( $result->{closed_workbook} ) ],
+                [ 'Remaining Workbooks', _value_or_na( $result->{workbook_count} ) ],
+                [ 'Excel Visible',     _bool_text( $result->{excel_visible} ) ],
+            ]
+        );
+    }
+
+    return _render_named_table( 'Excel Result', [ [ 'Status', 'OK' ] ] );
+}
+
+# _summarize_error($result)
+# Returns one human-readable error summary.
+# Input: result hash reference.
+# Output: formatted error text.
+sub _summarize_error {
+    my ($result) = @_;
+    my @rows = ( [ 'Error', $result->{error} || 'Unknown error' ] );
+    push @rows, [ 'Reminder',    $result->{reminder} ]    if defined $result->{reminder};
+    push @rows, [ 'Config Path', $result->{config_path} ] if defined $result->{config_path};
+    push @rows, [ 'Task',        $result->{task} ]        if defined $result->{task};
+    push @rows, [ 'Stdout',      $result->{stdout} ]      if defined $result->{stdout} && $result->{stdout} ne '';
+    push @rows, [ 'Stderr',      $result->{stderr} ]      if defined $result->{stderr} && $result->{stderr} ne '';
+    return _render_named_table( 'Excel Error', \@rows );
+}
+
+# _render_named_table($title, $rows)
+# Renders one two-column summary table with a title.
+# Input: table title and array reference of [label, value] rows.
+# Output: formatted text string ending with a newline.
+sub _render_named_table {
+    my ( $title, $rows ) = @_;
+    return $title . "\n" . _render_grid( [ 'Field', 'Value' ], $rows );
+}
+
+# _render_grid($headers, $rows)
+# Renders a plain-text grid table.
+# Input: array reference of header strings and array reference of row array references.
+# Output: formatted text string ending with a newline.
+sub _render_grid {
+    my ( $headers, $rows ) = @_;
+    my @all_rows = ( $headers, @{$rows} );
+    my @widths;
+    for my $row (@all_rows) {
+        for my $i ( 0 .. $#{$headers} ) {
+            my $value = defined $row->[$i] ? $row->[$i] : q{};
+            my $len = length $value;
+            $widths[$i] = $len if !defined $widths[$i] || $len > $widths[$i];
+        }
+    }
+
+    my $separator = join q{}, '+', map { q{-} x ( $_ + 2 ) . '+' } @widths;
+    my @lines = ($separator);
+    push @lines, _render_grid_row( $headers, \@widths );
+    push @lines, $separator;
+    push @lines, map { _render_grid_row( $_, \@widths ) } @{$rows};
+    push @lines, $separator;
+    return join( "\n", @lines ) . "\n";
+}
+
+# _render_grid_row($row, $widths)
+# Renders one line of a plain-text grid table.
+# Input: row array reference and widths array reference.
+# Output: formatted row string.
+sub _render_grid_row {
+    my ( $row, $widths ) = @_;
+    my @cells;
+    for my $i ( 0 .. $#{$widths} ) {
+        my $value = defined $row->[$i] ? $row->[$i] : q{};
+        push @cells, sprintf( ' %-*s ', $widths->[$i], $value );
+    }
+    return '|' . join( '|', @cells ) . '|';
+}
+
+# _value_or_na($value)
+# Normalizes undefined or empty values for human-readable summaries.
+# Input: scalar value.
+# Output: printable string.
+sub _value_or_na {
+    my ($value) = @_;
+    return '(n/a)' if !defined $value || $value eq q{};
+    return $value;
+}
+
+# _bool_text($value)
+# Returns a simple yes/no text value for booleans.
+# Input: scalar boolean-ish value.
+# Output: printable string.
+sub _bool_text {
+    my ($value) = @_;
+    return $value ? 'yes' : 'no';
 }
 
 # _init_config($argv)

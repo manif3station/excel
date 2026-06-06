@@ -60,3 +60,57 @@ Platform note:
 - this release gate proved packaging, config management, CLI dispatch, SSH
   username discovery behavior, and PowerShell bridge generation from the shared
   Docker test environment
+
+## DD-380
+
+Docker functional proof:
+
+```bash
+docker compose -f ~/projects/skills/docker-compose.testing.yml run --rm perl-test \
+  bash -lc 'cd /workspace/skills/excel && cpanm --quiet --notest --installdeps . >/tmp/excel-cpanm.log 2>&1 && prove -lvr t'
+```
+
+Result:
+
+- pass
+- `Files=5, Tests=22`
+
+Docker coverage proof:
+
+```bash
+docker compose -f ~/projects/skills/docker-compose.testing.yml run --rm perl-test \
+  bash -lc 'cd /workspace/skills/excel && rm -rf cover_db /workspace/cover_db/* && cpanm --quiet --notest --installdeps . >/tmp/excel-cpanm.log 2>&1 && HARNESS_PERL_SWITCHES=-MDevel::Cover prove -lvr t && cover -report text'
+```
+
+Result:
+
+- pass
+- `lib/Excel/CLI.pm` statement `100.0%`
+- `lib/Excel/CLI.pm` subroutine `100.0%`
+
+Installed-path proof:
+
+```bash
+tmp_home=$(mktemp -d) && \
+HOME="$tmp_home" dashboard skills install ~/projects/skills/skills/excel && \
+HOME="$tmp_home" dashboard excel.init --local --windows-user proof-user > "$tmp_home/summary.txt" && \
+HOME="$tmp_home" dashboard excel.init --local --windows-user proof-user -o json > "$tmp_home/json.txt" && \
+cat "$tmp_home/summary.txt" && \
+cat "$tmp_home/json.txt" && \
+rm -rf "$tmp_home"
+```
+
+Observed results:
+
+- `dashboard skills install ~/projects/skills/skills/excel`
+  - `excel  /home/mv/projects/skills/skills/excel  -  0.03  installed`
+- default `dashboard excel.init --local --windows-user proof-user`
+  - printed an `Excel Init` summary table with `Config Path`, `Mode`,
+    `Windows User`, `SSH Server`, `Task Prefix`, and `Log Root`
+- `dashboard excel.init --local --windows-user proof-user -o json`
+  - returned the full JSON payload including the nested `config` hash and
+    `config_path`
+
+Release cleanup:
+
+- removed `cover_db` after the coverage run
